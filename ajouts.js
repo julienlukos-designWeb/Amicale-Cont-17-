@@ -96,6 +96,7 @@ body:not(.nv) .ins{bottom:calc(16px + env(safe-area-inset-bottom,0px))}`;
       h += `<div class="ps" onclick="if(event.target===this){plusO=0;render()}"><div class="pp"><div class="hdl"></div>
         <div class="k">Toutes les rubriques</div>
         <div class="pg">${rest.map(n => `<button class="${n[0] == cur ? "on" : ""}" onclick="plusO=0;go('${n[0]}')">${tile(n, 20)}${n[1]}${badge(n[0])}</button>`).join("")}</div>
+        <button class="bt t4" style="width:100%;justify-content:center;margin-bottom:12px" onclick="pwChange()">${ic("eye", 16)}Changer mon mot de passe</button>
         <div class="pu"><div class="av">${ini(U.n)}</div><div><b>${esc(U.n)}</b><small>${rl(U.r)}</small></div>
         <button class="lo" onclick="plusO=0;out()">${ic("out", 16)}Déconnexion</button></div></div></div>`;
     }
@@ -214,6 +215,165 @@ body:not(.nv) .ins{bottom:calc(16px + env(safe-area-inset-bottom,0px))}`;
       return h;
     };
   }
+
+  /* ---------- 4) Mots de passe : voir, changer, oublié ---------- */
+  const pcss = document.createElement("style");
+  pcss.textContent = `.pwbox{position:relative;display:block}.pwbox input{padding-right:52px!important}
+.pwbox .eye{position:absolute;right:6px;top:0;bottom:10px;width:42px;display:grid;place-items:center;color:var(--mut,#6d6888)}
+.fgt{display:block;margin:-2px 0 14px auto;font-weight:700;font-size:14px;color:var(--pr,#7c3aed)}
+.pwr{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.pwr:last-child{border:0}.pwr .m{flex:1;min-width:0}.pwr .m span{display:block;color:var(--mut);font-size:13px}`;
+  document.head.appendChild(pcss);
+  I.eyeoff = "M3 3l18 18 M10.6 10.6a2 2 0 0 0 2.8 2.8 M9.9 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.1 3.9 M6.6 6.6A17 17 0 0 0 2 12s4 7 10 7a9.7 9.7 0 0 0 5.4-1.6";
+
+  // Bouton « œil » sur tous les champs de mot de passe
+  const addEyes = () => document.querySelectorAll('input[type="password"]:not([data-eye])').forEach(inp => {
+    inp.dataset.eye = "1";
+    const box = document.createElement("span"); box.className = "pwbox";
+    inp.parentNode.insertBefore(box, inp); box.appendChild(inp);
+    const b = document.createElement("button"); b.type = "button"; b.className = "eye";
+    b.setAttribute("aria-label", "Afficher le mot de passe"); b.innerHTML = ic("eye", 20);
+    b.onclick = () => { const show = inp.type === "password"; inp.type = show ? "text" : "password";
+      b.innerHTML = ic(show ? "eyeoff" : "eye", 20); b.setAttribute("aria-label", show ? "Masquer le mot de passe" : "Afficher le mot de passe"); inp.focus(); };
+    box.appendChild(b);
+  });
+  new MutationObserver(addEyes).observe(document.body, { childList: true, subtree: true });
+
+  // Connexion : accepte le numéro avec ou sans indicatif (+221, 00221, espaces…)
+  const variants = p => {
+    const d = String(p).replace(/\D/g, ""), x = d.replace(/^00/, ""), v = [d, x];
+    if (/^221\d{9}$/.test(x)) v.push(x.slice(3)); if (/^\d{9}$/.test(x)) v.push("221" + x);
+    if (/^225\d{10}$/.test(x)) v.push(x.slice(3)); if (/^\d{10}$/.test(x)) v.push("225" + x);
+    return [...new Set(v.filter(Boolean))];
+  };
+  window.login = async function () {
+    const p = $("lp").value.trim(), w = $("lw").value; err = "";
+    if (!p || !w) { err = "Veuillez remplir tous les champs."; return render(); }
+    for (const v of variants(p)) {
+      const { data, error } = await sb.auth.signInWithPassword({ email: v + "@amicale.app", password: w });
+      if (!error) { await enter(data.user.id); return render(); }
+    }
+    err = "Numéro ou mot de passe incorrect."; render();
+  };
+
+  // Lien « Mot de passe oublié ? » sous le champ mot de passe
+  const addForgot = () => {
+    if (U || lt !== "in" || !$("lw") || document.querySelector(".fgt")) return;
+    const box = $("lw").closest(".pwbox") || $("lw");
+    box.insertAdjacentHTML("afterend", `<button type="button" class="fgt" onclick="pwForgot()">Mot de passe oublié ?</button>`);
+  };
+  window.pwForgot = function () {
+    $("dg").innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">Mot de passe oublié</h2>
+      <p class="sub" style="margin:0 0 12px">Envoyez une demande. Un administrateur vous donnera un mot de passe provisoire (par téléphone ou WhatsApp), que vous pourrez ensuite changer.</p>
+      <input id="fp" type="tel" placeholder="Votre numéro de téléphone" value="${esc(($("lp") && $("lp").value) || "")}">
+      <input id="fn" placeholder="Prénom et nom">
+      <p class="err" id="fe" style="display:none"></p>
+      <div class="rw" style="margin-top:6px"><button class="lnk" onclick="$('dg').close()">Annuler</button><button class="bt t1" id="fok">Envoyer la demande</button></div>`;
+    $("dg").showModal();
+    $("fok").onclick = async () => {
+      const ph = $("fp").value.trim(), nm = $("fn").value.trim(), e = $("fe");
+      if (ph.replace(/\D/g, "").length < 8 || !nm) { e.textContent = "Indiquez votre numéro et votre nom."; e.style.display = "block"; return; }
+      $("fok").disabled = true; $("fok").textContent = "Envoi…";
+      const { error } = await sb.from("pwd_requests").insert({ phone: ph, name: nm.slice(0, 80) });
+      if (error) { $("fok").disabled = false; $("fok").textContent = "Envoyer la demande"; e.textContent = "Envoi impossible pour le moment. Contactez directement un administrateur."; e.style.display = "block"; return; }
+      $("dg").innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">Demande envoyée ✓</h2><p class="sub" style="margin:0 0 14px">Un administrateur va vous contacter avec un mot de passe provisoire. Après connexion, changez-le dans <b>Plus › Changer mon mot de passe</b>.</p><button class="bt t1" onclick="$('dg').close()">J’ai compris</button>`;
+    };
+  };
+
+  // Changer son propre mot de passe
+  window.pwChange = function () {
+    plusO = 0; render();
+    $("dg").innerHTML = `<h2 style="margin:0 0 14px;font-size:18px">Changer mon mot de passe</h2>
+      <input id="c0" type="password" placeholder="Mot de passe actuel (ou provisoire)">
+      <input id="c1" type="password" placeholder="Nouveau mot de passe (8 caractères min.)">
+      <input id="c2" type="password" placeholder="Confirmer le nouveau mot de passe">
+      <p class="err" id="ce2" style="display:none"></p>
+      <div class="rw" style="margin-top:6px"><button class="lnk" onclick="$('dg').close()">Annuler</button><button class="bt t1" id="cok2">Enregistrer</button></div>`;
+    $("dg").showModal();
+    $("cok2").onclick = async () => {
+      const a = $("c0").value, n = $("c1").value, n2 = $("c2").value, e = $("ce2"), b = $("cok2");
+      const bad = t => { e.textContent = t; e.style.display = "block"; };
+      if (!a || !n) return bad("Veuillez remplir tous les champs.");
+      if (n.length < 8) return bad("Le nouveau mot de passe doit contenir au moins 8 caractères.");
+      if (n !== n2) return bad("Les deux nouveaux mots de passe ne sont pas identiques.");
+      if (n === a) return bad("Le nouveau mot de passe doit être différent de l’actuel.");
+      b.disabled = true; b.textContent = "Envoi…";
+      const chk = await sb.auth.signInWithPassword({ email: emailOf(U.p), password: a });
+      if (chk.error) { b.disabled = false; b.textContent = "Enregistrer"; return bad("Le mot de passe actuel est incorrect."); }
+      const { error } = await sb.auth.updateUser({ password: n });
+      if (error) { b.disabled = false; b.textContent = "Enregistrer"; return bad("Changement impossible : " + errTxt(error)); }
+      $("dg").innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">Mot de passe changé ✓</h2><p class="sub" style="margin:0 0 14px">Utilisez désormais votre nouveau mot de passe pour vous connecter.</p><button class="bt t1" onclick="$('dg').close()">Fermer</button>`;
+    };
+  };
+
+  // Administrateurs : demandes et mot de passe provisoire
+  S.pwr = [];
+  const _la4 = loadAll;
+  loadAll = async function () {
+    await _la4();
+    S.pwr = [];
+    if (adm()) try { const { data } = await sb.from("pwd_requests").select("*").eq("status", "pending").order("created_at"); S.pwr = data || []; } catch (e) {}
+  };
+  const digits = s => String(s || "").replace(/\D/g, "");
+  const findUser = ph => { const vs = variants(ph), t = digits(ph).slice(-8); return S.users.find(u => vs.includes(digits(u.p))) || (t.length == 8 ? S.users.find(u => digits(u.p).slice(-8) == t) : null); };
+  const tempPw = () => "Fatick" + String(Math.floor(1000 + Math.random() * 9000));
+
+  window.pwReset = function (uid, reqId) {
+    const u = S.users.find(x => x.id == uid); if (!u) return;
+    $("dg").innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">Mot de passe provisoire</h2>
+      <p class="sub" style="margin:0 0 12px">Pour <b>${esc(u.n)}</b> · ${esc(u.p)}. Son ancien mot de passe ne fonctionnera plus.</p>
+      <input id="tp" value="${tempPw()}">
+      <p class="err" id="te" style="display:none"></p>
+      <div class="rw" style="margin-top:6px"><button class="lnk" onclick="$('dg').close()">Annuler</button><button class="bt t1" id="tok">Valider</button></div>`;
+    $("dg").showModal();
+    $("tok").onclick = async () => {
+      const pw = $("tp").value.trim(), e = $("te");
+      if (pw.length < 8) { e.textContent = "8 caractères minimum."; e.style.display = "block"; return; }
+      $("tok").disabled = true; $("tok").textContent = "Envoi…";
+      const { error } = await sb.rpc("admin_reset_password", { uid: u.id, new_password: pw });
+      if (error) { $("tok").disabled = false; $("tok").textContent = "Valider"; e.textContent = errTxt(error); e.style.display = "block"; return; }
+      if (reqId) await sb.from("pwd_requests").update({ status: "done", handled_by: U.id, handled_at: new Date().toISOString() }).eq("id", reqId);
+      const msg = `Bonjour ${u.n.split(" ")[0]}, votre mot de passe provisoire pour la plateforme de l’Amicale Projet Contingents 17 Fatick est : ${pw}\nConnectez-vous avec votre numéro, puis changez-le dans Plus › Changer mon mot de passe.`;
+      $("dg").innerHTML = `<h2 style="margin:0 0 6px;font-size:18px">Mot de passe provisoire créé ✓</h2>
+        <p class="sub" style="margin:0 0 10px">Transmettez-le à ${esc(u.n)} :</p>
+        <div class="card" style="padding:12px 16px;margin-bottom:12px"><div class="k">Mot de passe provisoire</div><b style="font-size:22px">${esc(pw)}</b></div>
+        <div class="rw"><button class="bt t4 s" id="tcp">Copier le message</button><a class="bt t1 s" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">Envoyer par WhatsApp</a></div>
+        <div style="margin-top:14px"><button class="lnk" onclick="$('dg').close()">Fermer</button></div>`;
+      $("tcp").onclick = async () => { try { await navigator.clipboard.writeText(msg); $("tcp").textContent = "Copié ✓"; } catch (x) {} };
+      await loadAll(); render(); $("dg").open || $("dg").showModal();
+    };
+  };
+  window.pwReject = async function (id) {
+    if (!confirm("Ignorer cette demande ?")) return;
+    await sb.from("pwd_requests").update({ status: "rejected", handled_by: U.id, handled_at: new Date().toISOString() }).eq("id", id);
+    await loadAll(); render();
+  };
+
+  if (V.mem) {
+    const _m4 = V.mem;
+    V.mem = function () {
+      let h = _m4.call(V); if (!adm()) return h;
+      const can = u => u.on && u.id != U.id && u.r != "owner" && (own() || u.r != "admin");
+      const req = S.pwr.length ? `<div class="card" style="border-color:#f59e0b"><b>Mots de passe oubliés (${S.pwr.length})</b>${S.pwr.map(r => {
+        const u = findUser(r.phone);
+        return `<div class="pwr"><div class="m"><b>${esc(r.name || "—")}</b><span>${esc(r.phone)} · ${fd(r.created_at)}${u ? " · compte : " + esc(u.n) : " · aucun compte trouvé"}</span></div>${u && can(u) ? `<button class="bt t1 s" onclick="pwReset('${u.id}',${r.id})">Nouveau mot de passe</button>` : ""}<button class="ib" aria-label="Ignorer" onclick="pwReject(${r.id})">${ic("x", 17)}</button></div>`;
+      }).join("")}</div>` : "";
+      const L = S.users.filter(can).sort((a, b) => a.n.localeCompare(b.n, "fr"));
+      const tool = `<div class="card"><b>Réinitialiser un mot de passe</b><p class="sub" style="margin:2px 0 10px">Pour un membre qui a oublié son mot de passe : choisissez-le, un mot de passe provisoire sera créé.</p>
+        <select id="rsu"><option value="">— Choisir le membre —</option>${L.map(u => `<option value="${u.id}">${esc(u.n)} · ${esc(u.p)}</option>`).join("")}</select>
+        <button class="bt t1 s" onclick="$('rsu').value&&pwReset($('rsu').value)">Créer un mot de passe provisoire</button></div>`;
+      const i = h.indexOf('<div class="card"');
+      return i > -1 ? h.slice(0, i) + req + h.slice(i) + tool : h + req + tool;
+    };
+  }
+  const _d4 = V.dash;
+  V.dash = function () {
+    const h = _d4.call(V); const n = adm() ? S.pwr.length : 0; if (!n) return h;
+    const c = `<div class="card last" onclick="go('mem')" style="border-color:#f59e0b"><span class="ti" style="--a:#fb923c;--b:#ef4444;--d:#9f1239">${ic("eye", 22)}</span><div><small>Mots de passe oubliés</small><b>${n} demande${n > 1 ? "s" : ""} à traiter</b></div><span class="mut">Voir</span></div>`;
+    return h.replace(/<div class="hi">[^]*?<\/div>/, m => m + c);
+  };
+
+  const R4 = render;
+  render = function () { R4.apply(this, arguments); addForgot(); addEyes(); };
 
   if (typeof U !== "undefined" && U) loadAll().then(render);
 })();
